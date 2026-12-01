@@ -3,10 +3,13 @@
 namespace App\Services;
 
 use App\Models\Consent;
+use App\Models\MatchOutcome;
+use App\Models\MatchRecord;
 use App\Models\Message;
 use App\Models\ModerationAction;
 use App\Models\Photo;
 use App\Models\User;
+use App\Models\UserSignal;
 use Illuminate\Support\Facades\DB;
 
 class AccountService
@@ -39,7 +42,10 @@ class AccountService
         DB::transaction(function () use ($user) {
             $user->tokens()->delete();
             $user->pushTokens()->delete();
-            $user->matches()->get()->each->delete();
+            $user->matches()->get()->each(function (MatchRecord $match) use ($user) {
+                app(ConversationOutcomes::class)->close($match, $user->id, MatchOutcome::ENDED_ACCOUNT_DELETED);
+                $match->delete();
+            });
             $user->delete();
         });
     }
@@ -131,6 +137,18 @@ class AccountService
                 'body' => $m->body,
                 'sent_at' => $m->created_at?->toIso8601String(),
             ]),
+            // Numbers-only summaries of your chats, kept so matching can learn which conversations work.
+            'conversation_statistics' => MatchOutcome::query()
+                ->where(fn ($q) => $q->where('user_one_id', $user->id)->orWhere('user_two_id', $user->id))
+                ->get()
+                ->map(fn (MatchOutcome $o) => [
+                    'user_id' => $o->otherUserId($user->id),
+                    'matched_at' => $o->matched_at->toIso8601String(),
+                    'ended_at' => $o->ended_at?->toIso8601String(),
+                    'ended_reason' => $o->ended_reason,
+                    'you' => $o->sideFor($user->id),
+                ]),
+            'chat_style' => UserSignal::find($user->id)?->style,
             'blocks' => $user->blocksGiven()->pluck('blocked_id'),
             'reports_filed' => $user->reportsFiled()->get(['reported_id', 'reason', 'status', 'created_at']),
             'consents' => $user->consents->map(fn (Consent $c) => [

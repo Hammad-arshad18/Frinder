@@ -5,6 +5,7 @@
 - **Profile:** photos, bio, job title, interests, prompts and city.
 - **Approximate location:** rounded to about 100 m. Other members only ever see a distance like "3 km away", never your position.
 - **Activity:** likes, passes, matches and messages, so the app can work.
+- **Conversation statistics:** numbers about how your chats go, such as how many messages each person sent, how long they were, how quickly replies came and at what time of day. We use these to suggest people you are more likely to have a real conversation with. They never include what you wrote.
 - **Device:** a push notification token, if you allow notifications.
 
 ## What we never do
@@ -21,6 +22,8 @@ Uploaded photos are re-encoded on our servers, which strips hidden metadata such
 
 ## Retention
 Messages are deleted when either person unmatches, blocks, or deletes their account.
+
+The conversation statistics described above are kept for up to 12 months after a conversation ends, and are erased with the rest of your data when you delete your account. They are included in your data export.
 
 ## Contact
 privacy@frinder.app

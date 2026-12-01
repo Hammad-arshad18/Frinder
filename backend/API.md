@@ -141,6 +141,37 @@ Signals are stored in `user_signals`, refreshed in the background after swiping 
 connected rates, and backtests the model (learns from older swipes, predicts the newest 20%, reports
 AUC and the hit rate of its top 25%). It needs at least 100 swipes.
 
+### Conversation chemistry ("Resonance")
+
+A sixth factor asks whether two people's **chat styles go together**, learned from how real
+conversations on Frinder went. It is off until a model proves itself; until then the deck is ranked
+exactly as above.
+
+- **Outcome log** (`match_outcomes`): one numbers-only row per match (messages, characters,
+  questions, emoji, turns, reply times and hours of the day per person). No message text. It is
+  written before an unmatch, block, report or account deletion removes the conversation, kept for
+  12 months after the conversation ends, erased with the account, and included in the data export.
+- **Real conversation**: within 14 days of matching, both people sent 3+ messages with 4+ changes of
+  speaker, or swapped contact details after both wrote. A block is a failure. Reports, deleted
+  accounts, risky or banned accounts and matches older than the log are never learned from.
+- **Chat style** (`user_signals.style`): pace, message length, how often they write first, questions,
+  messages per turn, emoji use and chatting hours. Each trait becomes a score from -1 to +1: where the
+  person sits among people of their gender, pulled towards 0 while they have few messages.
+- **Model** (`chemistry_models`): a small ridge logistic regression. Each person's own traits and
+  track record are main effects; chemistry is only the interaction terms (`score_a × score_b` per
+  trait, plus overlap of chatting hours). Positive means similar styles click, negative means
+  opposites do. Because scores are centred, nobody is ranked down for how they write.
+- **Score**: `× exp(clamp(interaction, ±0.3))`, about ×0.74 to ×1.35. Exactly ×1 when ranking is
+  off, no model is active, either style is unknown, or the pair is in the 15% control group.
+- **Going live**: `php artisan frinder:chemistry` (nightly, 03:30) updates the log, styles and
+  model. A model is active only with 300+ settled matches, 60+ real conversations, and a backtest
+  where the interaction terms beat both a model without them and 20 refits with scrambled pairings.
+  Then set `FRINDER_CHEMISTRY_RANKING=true`. `FRINDER_CHEMISTRY_EXPLAIN=true` adds the reason
+  "Your chat styles tend to click" (never for people who hide activity).
+
+`frinder:evaluate-matching` also reports the chemistry backtest and compares real-conversation
+rates for adjustable pairs against the control group.
+
 ### Likes you
 
 `GET /likes` lists everyone whose like or super like I haven't answered yet. Excluded: people I

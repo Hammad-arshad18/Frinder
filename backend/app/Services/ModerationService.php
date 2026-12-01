@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Events\MatchRemoved;
 use App\Models\Block;
+use App\Models\MatchOutcome;
 use App\Models\Message;
 use App\Models\ModerationAction;
 use App\Models\Photo;
@@ -53,7 +54,7 @@ class ModerationService
                 'evidence' => $evidence ?: null,
             ]);
 
-            $this->block($reporter, $reported);
+            $this->block($reporter, $reported, MatchOutcome::ENDED_REPORT);
 
             if ($report->photo_id) {
                 Photo::whereKey($report->photo_id)
@@ -84,20 +85,25 @@ class ModerationService
         });
     }
 
-    /** Blocking hides both people from each other everywhere and ends their match + chat. */
-    public function block(User $blocker, User $blocked): Block
+    /**
+     * Blocking hides both people from each other everywhere and ends their match + chat.
+     *
+     * @param  string  $reason  why the match ended, for the outcome log (a report blocks too)
+     */
+    public function block(User $blocker, User $blocked, string $reason = MatchOutcome::ENDED_BLOCK): Block
     {
         $removed = [];
 
-        $block = DB::transaction(function () use ($blocker, $blocked, &$removed) {
+        $block = DB::transaction(function () use ($blocker, $blocked, $reason, &$removed) {
             $block = Block::firstOrCreate(['blocker_id' => $blocker->id, 'blocked_id' => $blocked->id]);
 
             $blocker->matches()
                 ->where(fn ($q) => $q->where('user_one_id', $blocked->id)->orWhere('user_two_id', $blocked->id))
                 ->with('conversation')
                 ->get()
-                ->each(function ($match) use (&$removed) {
+                ->each(function ($match) use ($blocker, $reason, &$removed) {
                     $removed[] = new MatchRemoved($match->id, $match->conversation?->id, [$match->user_one_id, $match->user_two_id]);
+                    app(ConversationOutcomes::class)->close($match, $blocker->id, $reason);
                     $match->delete(); // cascades to conversation + messages
                 });
 

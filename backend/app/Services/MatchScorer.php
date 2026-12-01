@@ -17,6 +17,8 @@ use Illuminate\Support\Collection;
  *   responsiveness     recently active, answers most messages, answers quickly
  *   final              mutual × responsiveness, damped for people with a pile of unanswered likes,
  *                      nudged up for newcomers (so they get seen) and down for risky accounts
+ *   chemistry          × up to ±35% for how well the two chat styles go together (see Chemistry);
+ *                      no effect until a trained model has passed its backtest
  *
  * Every number here is a hand-set starting point. `php artisan frinder:evaluate-matching`
  * measures how well the predictions hold up against real swipes, so they can be tuned with data.
@@ -39,7 +41,7 @@ class MatchScorer
 
     public const TIER_GOOD = 0.6;
 
-    public function __construct(private MatchSignals $signals) {}
+    public function __construct(private MatchSignals $signals, private Chemistry $chemistry) {}
 
     /**
      * Scores candidates for one viewer. Each user gets `discovery_score` (for ordering) and
@@ -88,7 +90,10 @@ class MatchScorer
             $newcomer = $them->created_at && $them->created_at->gt(now()->subDays(3)) ? 1.15 : 1.0;
             $trust = $them->risk_score >= TrustService::WATCH ? 0.5 : 1.0;
 
-            $score = 100 * $mutual * (0.55 + 0.45 * $responsive) * $attention * $newcomer * $trust;
+            // Do their chat styles go together? 0.0 (no effect) unless a model has proved itself.
+            $chemistry = $this->chemistry->delta($me, $mine, $them, $signal);
+
+            $score = 100 * $mutual * (0.55 + 0.45 * $responsive) * $attention * $newcomer * $trust * exp($chemistry);
 
             if ($them->super_liked_you) {
                 $score += 1000; // priority delivery is what a super like means
@@ -99,7 +104,7 @@ class MatchScorer
                 'score' => (int) round($mutual * 100),
                 'tier' => $mutual >= self::TIER_GREAT ? 'great' : ($mutual >= self::TIER_GOOD ? 'good' : null),
                 'likes_you' => $likesYou,
-                'reasons' => $this->reasons($me, $mine, $them, $signal, $pMe),
+                'reasons' => $this->reasons($me, $mine, $them, $signal, $pMe, $chemistry),
             ];
         });
     }
@@ -203,7 +208,7 @@ class MatchScorer
     }
 
     /** Up to three plain-language reasons, strongest first. */
-    private function reasons(User $me, UserSignal $mine, User $them, ?UserSignal $signal, float $pMe): array
+    private function reasons(User $me, UserSignal $mine, User $them, ?UserSignal $signal, float $pMe, float $chemistry): array
     {
         $reasons = [];
 
@@ -221,6 +226,13 @@ class MatchScorer
             $reasons[] = self::GOAL_PHRASES[$me->relationship_goal] ?? 'You want the same thing';
         } elseif ($this->goalFit($me->relationship_goal, $them->relationship_goal) >= 0.15) {
             $reasons[] = 'You\'re looking for similar things';
+        }
+
+        // Chat style is learned from private conversations, so it is only ever described as a
+        // pair ("you two"), never as a fact about them, and never for people who hide activity.
+        if (config('frinder.chemistry.explain') && $chemistry >= Chemistry::EXPLAIN_AT
+            && ! $me->privacyPreferences()['hide_activity'] && ! $them->privacyPreferences()['hide_activity']) {
+            $reasons[] = 'Your chat styles tend to click';
         }
 
         if ($pMe >= 0.7 && ($mine->taste['likes'] ?? 0) >= 10) {
