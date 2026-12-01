@@ -6,6 +6,8 @@ use App\Models\User;
 use App\Notifications\ResetPasswordCode;
 use App\Notifications\VerifyEmailCode;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -202,7 +204,7 @@ class AuthTest extends TestCase
     {
         $user = User::factory()->unverified()->create();
         $user->forceFill([
-            'email_verification_code' => \Illuminate\Support\Facades\Hash::make('424242'),
+            'email_verification_code' => Hash::make('424242'),
             'email_verification_expires_at' => now()->addMinutes(10),
         ])->save();
 
@@ -211,7 +213,7 @@ class AuthTest extends TestCase
     }
 
     /** The codes of every verification email sent to this user, oldest first. */
-    private function sentCodes(User $user): \Illuminate\Support\Collection
+    private function sentCodes(User $user): Collection
     {
         return Notification::sent($user, VerifyEmailCode::class)->map(fn (VerifyEmailCode $n) => $n->code)->values();
     }
