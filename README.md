@@ -7,7 +7,6 @@
 **Dating with nothing locked.**
 A free, open-source dating app. Swiping, matching, chat and every filter, with no paywall and no ads.
 
-[![CI](https://github.com/Hammad-arshad18/Frinder/actions/workflows/ci.yml/badge.svg)](https://github.com/Hammad-arshad18/Frinder/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-FF5C8A.svg)](LICENSE)
 ![Laravel 11](https://img.shields.io/badge/Laravel-11-FF2D20?logo=laravel&logoColor=white)
 ![PHP 8.2+](https://img.shields.io/badge/PHP-8.2%2B-777BB4?logo=php&logoColor=white)
@@ -33,7 +32,7 @@ A free, open-source dating app. Swiping, matching, chat and every filter, with n
 - [Tech stack](#tech-stack)
 - [Project layout](#project-layout)
 - [Getting started](#getting-started)
-- [Tests and CI](#tests-and-ci)
+- [Tests](#tests)
 - [Building the Android app](#building-the-android-app)
 - [Deploying the API](#deploying-the-api)
 - [Before a public launch](#before-a-public-launch)
@@ -126,7 +125,7 @@ there never will be.
 | **Mobile** | Expo SDK 58, React Native 0.88, React 19, Expo Router, Reanimated 4, Gesture Handler, TypeScript |
 | **Push** | Expo push notifications, sent from the queue |
 | **Website** | Blade views served by the API: homepage, download page and legal pages |
-| **CI** | GitHub Actions: Pint, PHPUnit on SQLite and MySQL 8.4, ESLint, `tsc`, `expo-doctor` |
+| **Releases** | GitHub Actions builds the Android APK and publishes a release when an app change is merged |
 
 ## Project layout
 
@@ -147,7 +146,7 @@ Frinder/
 │       ├── context/          auth, realtime, app lock, activity
 │       └── api/              typed API client
 ├── docs/                     images for this README
-└── .github/workflows/ci.yml
+└── .github/workflows/release-app.yml
 ```
 
 Roadmaps with implementation status: [`backend/plan.md`](backend/plan.md) and [`mobile/plan.md`](mobile/plan.md).
@@ -246,7 +245,7 @@ Everything except push notifications works in Expo Go. Push needs a development 
 **Can't reach the server?** Check that `php artisan serve --port=8001` is running and that the URL matches your device:
 Android emulators can't use `127.0.0.1`.
 
-## Tests and CI
+## Tests
 
 ```bash
 cd backend && php artisan test && vendor/bin/pint --test
@@ -262,11 +261,25 @@ Backend tests use in-memory SQLite by default. To run them against MySQL, create
 cd backend && DB_CONNECTION=mysql DB_DATABASE=frinder_testing php artisan test
 ```
 
-[GitHub Actions](.github/workflows/ci.yml) runs all of this on every push and pull request, including the backend suite on MySQL 8.4.
+Nothing runs these automatically, so run them before opening a pull request.
 
 ## Building the Android app
 
-The APK is built locally with Gradle:
+Merging a branch that changes anything under `mobile/` (other than Markdown) makes
+[GitHub Actions](.github/workflows/release-app.yml) build the APK and publish it as a release named after the version
+in `mobile/app.json`. The build stops straight away if that version already has a release, so every app change comes
+with a version bump in `mobile/app.json` and `mobile/package.json`:
+
+| Change | Bump | Example |
+| --- | --- | --- |
+| Small fix | patch | 1.0.0 → 1.0.1 |
+| Medium change | minor | 1.0.0 → 1.1.0 |
+| Major change | major | 1.0.0 → 2.0.0 |
+
+Android's `versionCode` is worked out from the version during the build (1.0.1 becomes 10001), so there is no second
+number to maintain.
+
+To build the same APK on your own machine:
 
 ```bash
 cd mobile
@@ -278,7 +291,8 @@ The APK lands in `mobile/android/app/build/outputs/apk/release/`. `expo prebuild
 scripts in `package.json`, so restore them to `expo start --android` / `expo start --ios` afterwards.
 
 Builds are published on the [Releases](https://github.com/Hammad-arshad18/Frinder/releases) page and on the website.
-To ship a new version, bump `frinder.android` in `backend/config/frinder.php` and upload the APK to `public/downloads/`.
+The website copy is separate: to offer a new version there, bump `frinder.android` in `backend/config/frinder.php` and
+upload the APK to `public/downloads/`.
 The homepage picks up the new version and file size automatically.
 
 ## Deploying the API
