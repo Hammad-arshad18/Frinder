@@ -8,6 +8,8 @@ const BASE_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'http://127.0.0.1:8001/api'
 
 const TIMEOUT_MS = 10_000;
 const UPLOAD_TIMEOUT_MS = 60_000;
+/** For requests that send an email before they answer (sign-up, codes, reset links). */
+export const EMAIL_TIMEOUT_MS = 30_000;
 
 let authToken: string | null = null;
 
@@ -32,12 +34,15 @@ export class ApiError extends Error {
   status: number;
   errors?: Record<string, string[]>;
   code?: string;
+  /** Seconds until a rate-limited (429) request may be tried again. */
+  retryAfter?: number;
 
-  constructor(message: string, status: number, errors?: Record<string, string[]>, code?: string) {
+  constructor(message: string, status: number, errors?: Record<string, string[]>, code?: string, retryAfter?: number) {
     super(message);
     this.status = status;
     this.errors = errors;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 
   /** First validation message, or the generic message. */
@@ -54,6 +59,10 @@ export class ApiError extends Error {
   get isNetwork(): boolean {
     return this.status === 0;
   }
+
+  get isRateLimited(): boolean {
+    return this.status === 429;
+  }
 }
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -66,6 +75,8 @@ type Options = {
   /** skip the global 401 handler (used while restoring a session) */
   silent401?: boolean;
   signal?: AbortSignal;
+  /** Override the default 10 s limit, e.g. for requests that send an email first. */
+  timeoutMs?: number;
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -89,9 +100,9 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   throw lastError;
 }
 
-async function request<T>(path: string, method: Method, { body, form, silent401, signal }: Options): Promise<T> {
+async function request<T>(path: string, method: Method, { body, form, silent401, signal, timeoutMs }: Options): Promise<T> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), form ? UPLOAD_TIMEOUT_MS : TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs ?? (form ? UPLOAD_TIMEOUT_MS : TIMEOUT_MS));
   const onAbort = () => controller.abort();
   signal?.addEventListener('abort', onAbort);
 
@@ -122,7 +133,7 @@ async function request<T>(path: string, method: Method, { body, form, silent401,
 
   const text = await response.text();
   const data = (text ? safeParse(text) : null) as
-    | { message?: string; errors?: Record<string, string[]>; code?: string }
+    | { message?: string; errors?: Record<string, string[]>; code?: string; retry_after?: number }
     | null;
 
   if (!response.ok) {
@@ -133,11 +144,15 @@ async function request<T>(path: string, method: Method, { body, form, silent401,
       handlers.onForbiddenCode?.(data.code);
     }
 
+    const retryAfter =
+      response.status === 429 ? Number(data?.retry_after ?? response.headers.get('Retry-After')) || undefined : undefined;
+
     throw new ApiError(
       data?.message ?? defaultMessage(response.status),
       response.status,
       data?.errors,
       data?.code,
+      retryAfter,
     );
   }
 

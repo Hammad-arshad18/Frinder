@@ -5,9 +5,11 @@ use App\Http\Middleware\EnsureAdmin;
 use App\Http\Middleware\EnsureEmailVerified;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\TouchLastActive;
+use App\Support\Wait;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -39,4 +41,18 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson()
         );
+
+        // Plain `throttle:n,m` routes: say how long to wait instead of a bare "Too Many Attempts."
+        $exceptions->render(function (ThrottleRequestsException $e, Request $request) {
+            if (! $request->is('api/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            $seconds = (int) ($e->getHeaders()['Retry-After'] ?? 0);
+
+            return response()->json([
+                'message' => 'You\'re going a little fast. Try again in '.Wait::human($seconds).'.',
+                'retry_after' => $seconds,
+            ], 429, $e->getHeaders());
+        });
     })->create();

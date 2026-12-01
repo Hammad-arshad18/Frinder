@@ -16,14 +16,47 @@ export default function SuspendedScreen() {
   const [deleting, setDeleting] = useState(false);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const banned = user?.account_status === 'banned';
 
   const exportData = async () => {
+    if (exporting) return;
+    setExporting(true);
     try {
       const data = await endpoints.exportData();
       await Share.share({ title: 'My Frinder data', message: JSON.stringify(data, null, 2) });
     } catch (e) {
       Alert.alert('Could not export', errorMessage(e));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const checkStatus = async () => {
+    if (checking) return;
+    setChecking(true);
+    try {
+      // If the review is over, the account state changes and this screen is replaced.
+      const me = await refreshUser();
+      if (me && (me.account_status === 'suspended' || me.account_status === 'banned')) {
+        Alert.alert('No change yet', 'Your account is still under review. We will email you when it is done.');
+      }
+    } catch (e) {
+      Alert.alert('Could not check', errorMessage(e));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const logOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await signOut();
+    } finally {
+      setSigningOut(false);
     }
   };
 
@@ -59,12 +92,12 @@ export default function SuspendedScreen() {
 
       <Card style={styles.list}>
         <ListRow icon="document-text-outline" label="Community Guidelines" onPress={() => router.push('/legal/guidelines')} />
-        <ListRow icon="refresh-outline" iconColor={theme.colors.info} label="Check status again" onPress={() => refreshUser().catch(() => {})} />
-        <ListRow icon="download-outline" iconColor={theme.colors.info} label="Download my data" onPress={exportData} />
+        <ListRow icon="refresh-outline" iconColor={theme.colors.info} label="Check status again" busy={checking} onPress={checkStatus} />
+        <ListRow icon="download-outline" iconColor={theme.colors.info} label="Download my data" busy={exporting} onPress={exportData} />
         <ListRow icon="trash-outline" label="Delete my account" destructive onPress={() => setDeleting(true)} last />
       </Card>
 
-      <Button label="Log out" variant="secondary" onPress={() => signOut()} style={styles.logout} />
+      <Button label="Log out" variant="secondary" loading={signingOut} onPress={logOut} style={styles.logout} />
 
       <Sheet
         visible={deleting}

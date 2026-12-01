@@ -56,6 +56,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   const [locked, setLocked] = useState(false);
   const [capability, setCapability] = useState<LockCapability>('unknown');
   const [busy, setBusy] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const leftAt = useRef<number | null>(null);
   const prompting = useRef(false);
   const signedIn = status === 'ready';
@@ -121,10 +122,16 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
 
   // The way out for someone who can't unlock: the session ends, and the lock goes with it.
   const logOut = useCallback(async () => {
-    await secureStorage.remove(KEY).catch(() => {});
-    setEnabledState(false);
-    setLocked(false);
-    await signOut();
+    setLoggingOut(true);
+    try {
+      // Sign out first, with the cover still up, so the app is never shown unlocked.
+      await signOut();
+      await secureStorage.remove(KEY).catch(() => {});
+      setEnabledState(false);
+      setLocked(false);
+    } finally {
+      setLoggingOut(false);
+    }
   }, [signOut]);
 
   // Ask as soon as the lock appears; the button is there if the prompt is dismissed.
@@ -164,8 +171,8 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
             {capability === 'passcode' ? "Use your phone's passcode to carry on." : 'Use your fingerprint, face or passcode to carry on.'}
           </Text>
           <View style={styles.actions}>
-            <Button label="Unlock" icon="lock-open" loading={busy} onPress={unlock} />
-            <Button label="Log out instead" variant="ghost" onPress={logOut} />
+            <Button label="Unlock" icon="lock-open" loading={busy} disabled={loggingOut} onPress={unlock} />
+            <Button label="Log out instead" variant="ghost" loading={loggingOut} onPress={logOut} />
           </View>
         </View>
       </Modal>

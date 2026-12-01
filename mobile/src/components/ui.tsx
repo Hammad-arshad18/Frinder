@@ -353,16 +353,19 @@ type ListRowProps = {
   destructive?: boolean;
   right?: React.ReactNode;
   last?: boolean;
+  /** The row's action is running: shows a spinner and ignores taps until it is done. */
+  busy?: boolean;
 };
 
-export function ListRow({ icon, iconColor, label, value, onPress, destructive, right, last }: ListRowProps) {
+export function ListRow({ icon, iconColor, label, value, onPress, destructive, right, last, busy }: ListRowProps) {
   const color = destructive ? theme.colors.danger : theme.colors.text;
 
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityState={{ busy: !!busy, disabled: !onPress || !!busy }}
       onPress={onPress}
-      disabled={!onPress}
+      disabled={!onPress || busy}
       style={({ pressed }) => [styles.listRow, !last && styles.listRowDivider, pressed && onPress && styles.listRowPressed]}
     >
       {icon ? <RowIcon icon={icon} color={destructive ? theme.colors.danger : iconColor} /> : null}
@@ -374,7 +377,11 @@ export function ListRow({ icon, iconColor, label, value, onPress, destructive, r
           {value}
         </Text>
       ) : null}
-      {right ?? (onPress ? <Ionicons name="chevron-forward" size={18} color={theme.colors.faint} /> : null)}
+      {busy ? (
+        <ActivityIndicator size="small" color={theme.colors.muted} />
+      ) : (
+        (right ?? (onPress ? <Ionicons name="chevron-forward" size={18} color={theme.colors.faint} /> : null))
+      )}
     </Pressable>
   );
 }
@@ -405,9 +412,14 @@ export function ToggleRow({
   label: string;
   description?: string;
   value: boolean;
-  onChange: (value: boolean) => void;
+  /** May return a promise: the switch flips at once and shows a spinner until it settles. */
+  onChange: (value: boolean) => void | Promise<unknown>;
   last?: boolean;
 }) {
+  // The value the person just chose, shown while the save is on its way. If the save fails
+  // the caller reports it and the switch falls back to `value`.
+  const [pending, setPending] = useState<boolean | null>(null);
+
   return (
     <View style={[styles.listRow, !last && styles.listRowDivider]}>
       {icon ? <RowIcon icon={icon} color={iconColor} /> : null}
@@ -415,12 +427,20 @@ export function ToggleRow({
         <Text style={styles.listRowLabel}>{label}</Text>
         {description ? <Text style={styles.listRowDescription}>{description}</Text> : null}
       </View>
+      {pending !== null ? <ActivityIndicator size="small" color={theme.colors.muted} /> : null}
       <Switch
-        value={value}
-        disabled={disabled}
+        value={pending ?? value}
+        disabled={disabled || pending !== null}
         onValueChange={(v) => {
           haptic.tap();
-          onChange(v);
+          const result = onChange(v);
+          if (result && typeof result.then === 'function') {
+            setPending(v);
+            result.then(
+              () => setPending(null),
+              () => setPending(null),
+            );
+          }
         }}
         trackColor={{ true: theme.colors.accent, false: theme.colors.elevated }}
         thumbColor={theme.colors.white}
@@ -434,7 +454,7 @@ export function ToggleRow({
 /** − value + control for numbers like age or distance. */
 export function Stepper({
   label,
-  value,
+  value: saved,
   onChange,
   min,
   max,
@@ -443,17 +463,30 @@ export function Stepper({
 }: {
   label: string;
   value: number;
-  onChange: (value: number) => void;
+  /** May return a promise: the new number shows at once and the buttons wait until it settles. */
+  onChange: (value: number) => void | Promise<unknown>;
   min: number;
   max: number;
   step?: number;
   format?: (value: number) => string;
 }) {
+  const [pending, setPending] = useState<number | null>(null);
+  const saving = pending !== null;
+  const value = pending ?? saved;
+
   const change = (delta: number) => {
+    if (saving) return;
     const next = Math.min(max, Math.max(min, value + delta));
     if (next !== value) {
       haptic.tap();
-      onChange(next);
+      const result = onChange(next);
+      if (result && typeof result.then === 'function') {
+        setPending(next);
+        result.then(
+          () => setPending(null),
+          () => setPending(null),
+        );
+      }
     }
   };
 
@@ -461,11 +494,11 @@ export function Stepper({
     <View style={styles.stepper} accessibilityRole="adjustable" accessibilityLabel={label} accessibilityValue={{ text: format(value) }}>
       <Text style={styles.stepperLabel}>{label}</Text>
       <View style={styles.stepperControls}>
-        <Pressable accessibilityLabel={`Decrease ${label}`} onPress={() => change(-step)} disabled={value <= min} style={[styles.stepperButton, value <= min && styles.disabled]}>
+        <Pressable accessibilityLabel={`Decrease ${label}`} onPress={() => change(-step)} disabled={value <= min || saving} style={[styles.stepperButton, (value <= min || saving) && styles.disabled]}>
           <Ionicons name="remove" size={18} color={theme.colors.text} />
         </Pressable>
         <Text style={styles.stepperValue}>{format(value)}</Text>
-        <Pressable accessibilityLabel={`Increase ${label}`} onPress={() => change(step)} disabled={value >= max} style={[styles.stepperButton, value >= max && styles.disabled]}>
+        <Pressable accessibilityLabel={`Increase ${label}`} onPress={() => change(step)} disabled={value >= max || saving} style={[styles.stepperButton, (value >= max || saving) && styles.disabled]}>
           <Ionicons name="add" size={18} color={theme.colors.text} />
         </Pressable>
       </View>
@@ -539,7 +572,7 @@ export function Banner({
   tone?: 'info' | 'warning' | 'danger' | 'success';
   icon?: IconName;
   text: string;
-  action?: { label: string; onPress: () => void };
+  action?: { label: string; onPress: () => void; busy?: boolean };
 }) {
   const color = {
     info: theme.colors.info,
@@ -552,7 +585,9 @@ export function Banner({
     <View style={[styles.banner, { backgroundColor: `${color}1F` }]}>
       <Ionicons name={icon ?? 'information-circle-outline'} size={20} color={color} />
       <Text style={styles.bannerText}>{text}</Text>
-      {action ? (
+      {action?.busy ? (
+        <ActivityIndicator size="small" color={color} />
+      ) : action ? (
         <Text style={[styles.bannerAction, { color }]} onPress={action.onPress} accessibilityRole="button" suppressHighlighting>
           {action.label}
         </Text>

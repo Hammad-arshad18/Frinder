@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { endpoints } from '../api/endpoints';
 import { REPORT_REASONS, type ReportReason } from '../api/types';
 import { errorMessage } from '../utils/errors';
@@ -36,7 +36,8 @@ export function SafetySheet({
   const [step, setStep] = useState<'menu' | 'reason' | 'details'>('menu');
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [details, setDetails] = useState('');
-  const [busy, setBusy] = useState(false);
+  /** Which request is running; the rest of the sheet waits for it. */
+  const [busy, setBusy] = useState<false | 'report' | 'block' | 'unmatch'>(false);
 
   const reset = () => {
     setStep('menu');
@@ -53,8 +54,8 @@ export function SafetySheet({
   if (!target) return null;
 
   const submitReport = async () => {
-    if (!reason) return;
-    setBusy(true);
+    if (!reason || busy) return;
+    setBusy('report');
     try {
       const { message } = await endpoints.report({
         user_id: target.id,
@@ -81,7 +82,7 @@ export function SafetySheet({
           text: 'Block',
           style: 'destructive',
           onPress: async () => {
-            setBusy(true);
+            setBusy('block');
             try {
               await endpoints.block(target.id);
               toast.show(`${target.name} is blocked.`, 'success');
@@ -105,7 +106,7 @@ export function SafetySheet({
         text: 'Unmatch',
         style: 'destructive',
         onPress: async () => {
-          setBusy(true);
+          setBusy('unmatch');
           try {
             await endpoints.unmatch(matchId);
             toast.show(`You unmatched ${target.name}.`);
@@ -136,10 +137,10 @@ export function SafetySheet({
       <View style={styles.body}>
         {step === 'menu' ? (
           <>
-            <Option icon="flag" color={theme.colors.danger} label="Report" sub="Fake, abusive, scam or underage" onPress={() => setStep('reason')} />
-            <Option icon="ban" color={theme.colors.warning} label="Block" sub="Stop seeing each other" onPress={block} />
+            <Option icon="flag" color={theme.colors.danger} label="Report" sub="Fake, abusive, scam or underage" disabled={!!busy} onPress={() => setStep('reason')} />
+            <Option icon="ban" color={theme.colors.warning} label="Block" sub="Stop seeing each other" busy={busy === 'block'} disabled={!!busy} onPress={block} />
             {matchId ? (
-              <Option icon="heart-dislike" label="Unmatch" sub="End the match and delete the chat" onPress={unmatch} />
+              <Option icon="heart-dislike" label="Unmatch" sub="End the match and delete the chat" busy={busy === 'unmatch'} disabled={!!busy} onPress={unmatch} />
             ) : null}
           </>
         ) : null}
@@ -174,7 +175,7 @@ export function SafetySheet({
               label="Send report"
               icon="send"
               variant="danger"
-              loading={busy}
+              loading={busy === 'report'}
               disabled={reason === 'other' && details.trim().length === 0}
               onPress={submitReport}
             />
@@ -191,6 +192,8 @@ function Option({
   color,
   label,
   sub,
+  busy,
+  disabled,
   onPress,
 }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
@@ -198,13 +201,17 @@ function Option({
   color?: string;
   label: string;
   sub?: string;
+  busy?: boolean;
+  disabled?: boolean;
   onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={{ busy: !!busy, disabled: !!disabled }}
       onPress={onPress}
-      style={({ pressed }) => [styles.option, pressed && styles.optionPressed]}
+      disabled={disabled}
+      style={({ pressed }) => [styles.option, pressed && styles.optionPressed, disabled && !busy && styles.optionDisabled]}
     >
       <View style={[styles.optionIcon, color ? { backgroundColor: color } : null]}>
         <Ionicons name={icon} size={20} color={color ? theme.colors.ink : theme.colors.text} />
@@ -213,7 +220,7 @@ function Option({
         <Text style={styles.optionLabel}>{label}</Text>
         {sub ? <Text style={styles.optionSub}>{sub}</Text> : null}
       </View>
-      <Ionicons name="chevron-forward" size={18} color={theme.colors.faint} />
+      {busy ? <ActivityIndicator size="small" color={theme.colors.muted} /> : <Ionicons name="chevron-forward" size={18} color={theme.colors.faint} />}
     </Pressable>
   );
 }
@@ -230,6 +237,7 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.md,
   },
   optionPressed: { backgroundColor: theme.colors.cardAlt },
+  optionDisabled: { opacity: 0.4 },
   optionIcon: {
     width: 42,
     height: 42,

@@ -1,6 +1,6 @@
 import * as Device from 'expo-device';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError, setAuthToken, setSessionHandlers } from '../api/client';
+import { api, ApiError, EMAIL_TIMEOUT_MS, setAuthToken, setSessionHandlers } from '../api/client';
 import { endpoints } from '../api/endpoints';
 import type { AuthResponse, ProfilePayload, RegisterPayload, User } from '../api/types';
 import { secureStorage } from '../lib/storage';
@@ -32,7 +32,8 @@ type AuthContextValue = {
   setUser: (user: User) => void;
   updateProfile: (payload: ProfilePayload) => Promise<User>;
   verifyEmail: (code: string) => Promise<void>;
-  resendCode: () => Promise<string>;
+  /** `sent` is false when a code email went out seconds ago and no second one was needed. */
+  resendCode: () => Promise<{ message: string; sent: boolean }>;
   deleteAccount: (password: string) => Promise<void>;
   /** Hook for the notifications layer to clean up the device token on sign-out. */
   registerSignOutTask: (task: () => Promise<void>) => void;
@@ -154,6 +155,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const session = await api<AuthResponse>('/auth/register', {
         method: 'POST',
         body: { ...payload, device_name: DEVICE_NAME },
+        // The server emails the code before it answers.
+        timeoutMs: EMAIL_TIMEOUT_MS,
       });
       await persistSession(session);
     },
@@ -187,8 +190,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resendCode = useCallback(async () => {
-    const { message } = await api<{ message: string }>('/auth/email/resend', { method: 'POST' });
-    return message;
+    const { message, sent } = await api<{ message: string; sent?: boolean }>('/auth/email/resend', {
+      method: 'POST',
+      timeoutMs: EMAIL_TIMEOUT_MS,
+    });
+    return { message, sent: sent !== false };
   }, []);
 
   const deleteAccount = useCallback(

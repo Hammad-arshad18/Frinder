@@ -6,12 +6,14 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'r
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { endpoints } from '../api/endpoints';
 import type { Quota } from '../api/types';
+import { useToast } from '../components/Toast';
 import { Banner, Button, Card, IconButton, ListRow, ProgressBar, Tag } from '../components/ui';
 import { useActivity } from '../context/ActivityContext';
 import { useAuth } from '../context/AuthContext';
 import { genderLabel, heightLabel, preferenceLabel } from '../lib/format';
 import { goalOf } from '../lib/profileOptions';
 import { display, squircle, theme } from '../theme';
+import { errorMessage } from '../utils/errors';
 
 function nextTip(completeness: number, photos: number, hasBio: boolean, interests: number, prompts: number): string | null {
   if (photos < 3) return `Add ${3 - photos} more photo${3 - photos === 1 ? '' : 's'}. Profiles with 3 or more get far more matches.`;
@@ -27,6 +29,21 @@ export default function ProfileScreen() {
   const { likesCount } = useActivity();
   const [quota, setQuota] = useState<Quota | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [resuming, setResuming] = useState(false);
+  const toast = useToast();
+
+  const resume = async () => {
+    if (resuming) return;
+    setResuming(true);
+    try {
+      await updateProfile({ paused: false });
+      toast.show('Welcome back. People can see you again.', 'success');
+    } catch (e) {
+      toast.show(errorMessage(e), 'error');
+    } finally {
+      setResuming(false);
+    }
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -107,7 +124,7 @@ export default function ProfileScreen() {
             tone="warning"
             icon="pause-circle-outline"
             text="Your profile is paused. New people can't see you, but your chats still work."
-            action={{ label: 'Resume', onPress: () => updateProfile({ paused: false }).catch(() => {}) }}
+            action={{ label: 'Resume', onPress: resume, busy: resuming }}
           />
         ) : null}
 

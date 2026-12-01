@@ -27,6 +27,8 @@ export default function SettingsScreen() {
   const [password, setPassword] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [enablingPush, setEnablingPush] = useState(false);
 
   if (!user) return null;
   const notif = user.preferences?.notifications;
@@ -65,7 +67,18 @@ export default function SettingsScreen() {
   const logout = () =>
     Alert.alert('Log out?', undefined, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Log out', style: 'destructive', onPress: () => signOut() },
+      {
+        text: 'Log out',
+        style: 'destructive',
+        onPress: async () => {
+          setSigningOut(true);
+          try {
+            await signOut();
+          } finally {
+            setSigningOut(false);
+          }
+        },
+      },
     ]);
 
   const pushOff = pushStatus !== 'granted';
@@ -111,9 +124,17 @@ export default function SettingsScreen() {
             iconColor={theme.colors.warning}
             label="Push notifications are off"
             value="Turn on"
+            busy={enablingPush}
             onPress={async () => {
-              const granted = await enablePush();
-              if (!granted) Linking.openSettings();
+              setEnablingPush(true);
+              try {
+                const granted = await enablePush();
+                if (!granted) Linking.openSettings();
+              } catch (e) {
+                toast.show(errorMessage(e), 'error');
+              } finally {
+                setEnablingPush(false);
+              }
             }}
           />
         ) : null}
@@ -171,8 +192,8 @@ export default function SettingsScreen() {
       <SectionTitle>Account</SectionTitle>
       <Card style={styles.card}>
         <ListRow icon="mail-outline" label="Email" value={user.email} />
-        <ListRow icon="download-outline" iconColor={theme.colors.info} label={exporting ? 'Preparing your data…' : 'Download my data'} onPress={exporting ? undefined : exportData} />
-        <ListRow icon="log-out-outline" label="Log out" onPress={logout} />
+        <ListRow icon="download-outline" iconColor={theme.colors.info} label={exporting ? 'Preparing your data…' : 'Download my data'} busy={exporting} onPress={exportData} />
+        <ListRow icon="log-out-outline" label={signingOut ? 'Logging out…' : 'Log out'} busy={signingOut} onPress={logout} />
         <ListRow icon="trash-outline" label="Delete account" destructive onPress={() => setDeleteOpen(true)} last />
       </Card>
 
