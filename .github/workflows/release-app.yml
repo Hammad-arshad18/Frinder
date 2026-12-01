@@ -1,0 +1,95 @@
+name: Release the Android app
+
+# Runs only when a merge to main changes the app. It builds the APK and publishes it as a
+# GitHub release named after the version in mobile/app.json, so every app change needs a
+# version bump (see "Versioning and releases" in mobile/AGENTS.md). Nothing runs on pull requests.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '!mobile/**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-app
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      # Baked into the app when it is bundled. Set a repository variable of the same name to override.
+      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://fearless-yellow-pigeon-99.hostingersite.com/api' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Done first, so a forgotten version bump costs seconds rather than a whole build.
+      - name: Read the version
+        id: version
+        run: |
+          version=$(node -p "require('./app.json').expo.version")
+          if [[ ! $version =~ ^[0-9]+\.[0-9]{1,2}\.[0-9]{1,2}$ ]]; then
+            echo "::error file=mobile/app.json::Version '$version' must look like 1.2.3, with minor and patch below 100."
+            exit 1
+          fi
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "::error file=mobile/app.json::Version $version is already released. The app changed, so raise the version in mobile/app.json and mobile/package.json."
+            exit 1
+          fi
+          IFS=. read -r major minor patch <<< "$version"
+          echo "name=$version" >> "$GITHUB_OUTPUT"
+          # Android refuses to update to a lower number, so 1.0.1 -> 10001, 1.1.0 -> 10100, 2.0.0 -> 20000.
+          echo "code=$((10#$major * 10000 + 10#$minor * 100 + 10#$patch))" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+
+      - name: Generate the Android project
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const config = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+            config.expo.android.versionCode = Number(process.env.VERSION_CODE);
+            fs.writeFileSync('app.json', JSON.stringify(config, null, 2));
+          "
+          npx expo prebuild --platform android --clean --no-install
+
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build the APK
+        working-directory: mobile/android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64 --no-daemon
+
+      - name: Publish the release
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          apk="$RUNNER_TEMP/Frinder-$VERSION.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$apk"
+          sha=$(sha256sum "$apk" | cut -d' ' -f1)
+          gh release create "v$VERSION" "$apk" \
+            --target "$GITHUB_SHA" \
+            --title "Frinder $VERSION (Android)" \
+            --generate-notes \
+            --notes "Android 7.0 or newer. Signed with the debug key, so it installs by sideloading and updates earlier Frinder builds in place.
+
+          SHA-256: \`$sha\`"

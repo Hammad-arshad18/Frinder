@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ConversationOutcomes;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -14,6 +15,15 @@ class MatchRecord extends Model
     protected $table = 'matches';
 
     protected $fillable = ['user_one_id', 'user_two_id'];
+
+    protected static function booted(): void
+    {
+        // Deleting a match cascades to its conversation and messages. Whatever path got here,
+        // make sure the numbers-only outcome was captured first (callers that know why the
+        // match ended have already closed it with the real reason).
+        static::deleting(fn (MatchRecord $match) => app(ConversationOutcomes::class)
+            ->close($match, null, MatchOutcome::ENDED_UNKNOWN));
+    }
 
     public function userOne(): BelongsTo
     {

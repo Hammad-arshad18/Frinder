@@ -25,6 +25,37 @@ return [
         'candidate_pool' => 400,
     ],
 
+    /*
+    | Conversation chemistry ("Resonance"): ranks pairs by how well their chat styles go together,
+    | learned from how real conversations went. Outcomes are always logged and the model is
+    | always trained (`php artisan frinder:chemistry`), but it only changes the deck when
+    | `ranking` is on AND a trained model has passed its own backtest.
+    */
+    'chemistry' => [
+        'ranking' => (bool) env('FRINDER_CHEMISTRY_RANKING', false),
+        // Show "Your chat styles tend to click" as a reason. Keep off until ranking is proven:
+        // telling people they click makes them talk, which would flatter the model's own numbers.
+        'explain' => (bool) env('FRINDER_CHEMISTRY_EXPLAIN', false),
+        // A "real conversation": inside this many days of matching, both people sent at least
+        // `min_messages_each` messages with at least `min_turns` changes of speaker.
+        'horizon_days' => 14,
+        'min_messages_each' => 3,
+        'min_turns' => 4,
+        // The most chemistry may move a score: exp(±0.3) is roughly ×0.74 to ×1.35.
+        'max_logit' => 0.3,
+        // Share of pairs that never get a chemistry adjustment: the control group.
+        'holdout_percent' => 15,
+        // Evidence needed before a model may go live.
+        'min_labelled' => 300,
+        'min_positives' => 60,
+        'min_auc_gain' => 0.01,
+        // The backtest is inconclusive with fewer real conversations (or fewer failures) than this to predict.
+        'min_test_class' => 30,
+        'ridge' => 1.0,
+        // Numbers-only outcome rows are deleted this long after the conversation ended.
+        'retention_days' => 365,
+    ],
+
     'limits' => [
         'swipes_per_day' => 500,
         'reports_per_day' => 10,
@@ -56,6 +87,6 @@ return [
     // Bump a version to require users to re-accept on next login.
     'legal' => [
         'terms_version' => '2026-12-01',
-        'privacy_version' => '2026-12-01',
+        'privacy_version' => '2026-12-01.2',
     ],
 ];

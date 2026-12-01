@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Api;
 use App\Events\MatchRemoved;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\MatchResource;
+use App\Models\MatchOutcome;
 use App\Models\MatchRecord;
 use App\Models\Message;
 use App\Models\ModerationAction;
 use App\Models\Swipe;
+use App\Services\ConversationOutcomes;
 use App\Services\Realtime;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -59,6 +61,9 @@ class MatchController extends Controller
         $removed = new MatchRemoved($match->id, $match->conversation?->id, [$match->user_one_id, $match->user_two_id]);
 
         DB::transaction(function () use ($match, $me) {
+            // Snapshot how the chat went (numbers only) before its messages are removed.
+            app(ConversationOutcomes::class)->close($match, $me->id, MatchOutcome::ENDED_UNMATCH);
+
             foreach ([[$match->user_one_id, $match->user_two_id], [$match->user_two_id, $match->user_one_id]] as [$swiper, $swiped]) {
                 Swipe::updateOrCreate(['swiper_id' => $swiper, 'swiped_id' => $swiped], ['type' => Swipe::PASS]);
             }

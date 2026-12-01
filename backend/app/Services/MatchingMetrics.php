@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\MatchOutcome;
 use App\Models\MatchRecord;
 use App\Models\Message;
 use App\Models\Swipe;
@@ -15,10 +16,17 @@ use Illuminate\Support\Collection;
  *             the matches, how many turned into a real two-way conversation (the "connected" rate).
  * backtest()  how well MatchScorer predicts swipes it hasn't seen: learn from the older swipes,
  *             predict the newest ones, and score the predictions (AUC: 0.5 is a coin flip, 1.0 is perfect).
+ * chemistryBacktest()  the same idea for conversation chemistry: does it predict which newer
+ *             matches became real conversations, beyond what each person's own habits explain?
  */
 class MatchingMetrics
 {
-    public function __construct(private MatchSignals $signals, private MatchScorer $scorer) {}
+    public function __construct(
+        private MatchSignals $signals,
+        private MatchScorer $scorer,
+        private Chemistry $chemistry,
+        private ConversationOutcomes $outcomes,
+    ) {}
 
     /** @return array<string, int|float|null> */
     public function live(int $days = 30): array
@@ -147,52 +155,55 @@ class MatchingMetrics
     }
 
     /**
-     * Probability that a random positive outranks a random negative (Mann-Whitney U).
+     * Chemistry report: does the chemistry model predict real conversations on matches it has
+     * not seen, is a model live, and how do pairs it may adjust compare with the control group?
      *
-     * @param  list<array{float, bool}>  $scored
+     * @return array<string, mixed>
      */
-    private function auc(array $scored): ?float
+    public function chemistryBacktest(float $holdout = 0.25, int $days = 90): array
     {
-        $positives = count(array_filter($scored, fn ($s) => $s[1]));
-        $negatives = count($scored) - $positives;
+        $treated = [0, 0];
+        $control = [0, 0];
 
-        if ($positives === 0 || $negatives === 0) {
-            return null;
-        }
-
-        usort($scored, fn ($a, $b) => $a[0] <=> $b[0]);
-
-        $rankSum = 0.0;
-        $i = 0;
-        $n = count($scored);
-        while ($i < $n) {
-            $j = $i;
-            while ($j + 1 < $n && $scored[$j + 1][0] == $scored[$i][0]) {
-                $j++;
+        MatchOutcome::query()->where('matched_at', '>=', now()->subDays($days))->each(function (MatchOutcome $outcome) use (&$treated, &$control) {
+            $label = $this->outcomes->label($outcome);
+            if ($label === null) {
+                return;
             }
-            $avgRank = ($i + $j) / 2 + 1; // ties share the average rank
-            for ($k = $i; $k <= $j; $k++) {
-                if ($scored[$k][1]) {
-                    $rankSum += $avgRank;
-                }
+            if ($this->chemistry->inHoldout($outcome->user_one_id, $outcome->user_two_id)) {
+                $control[0] += $label ? 1 : 0;
+                $control[1]++;
+            } else {
+                $treated[0] += $label ? 1 : 0;
+                $treated[1]++;
             }
-            $i = $j + 1;
-        }
+        });
 
-        return round(($rankSum - $positives * ($positives + 1) / 2) / ($positives * $negatives), 4);
+        $active = $this->chemistry->activeModel();
+
+        return [
+            ...$this->chemistry->backtest($holdout),
+            'ranking_enabled' => (bool) config('frinder.chemistry.ranking'),
+            'model_active' => $active !== null,
+            'model_trained_at' => $active?->trained_at?->toIso8601String(),
+            'days' => $days,
+            'adjusted_pairs' => $treated[1],
+            'adjusted_rate' => $this->rate($treated[0], $treated[1]),
+            'control_pairs' => $control[1],
+            'control_rate' => $this->rate($control[0], $control[1]),
+        ];
     }
 
-    /** Hit rate among the 25% the model was most confident about. */
+    /** @param  list<array{float, bool}>  $scored */
+    private function auc(array $scored): ?float
+    {
+        return RankingStats::auc($scored);
+    }
+
+    /** @param  list<array{float, bool}>  $scored */
     private function topQuarterRate(array $scored): ?float
     {
-        if (count($scored) < 4) {
-            return null;
-        }
-
-        usort($scored, fn ($a, $b) => $b[0] <=> $a[0]);
-        $top = array_slice($scored, 0, (int) ceil(count($scored) / 4));
-
-        return $this->rate(count(array_filter($top, fn ($s) => $s[1])), count($top));
+        return RankingStats::topQuarterRate($scored);
     }
 
     private function rate(int $part, int $whole): ?float

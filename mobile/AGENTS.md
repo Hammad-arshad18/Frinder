@@ -39,3 +39,16 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Versioning and releases
+
+Every change to the app raises `version` in `app.json` and `package.json`, in the same branch as the change:
+
+- small fix: patch, 1.0.0 → 1.0.1
+- medium change: minor, 1.0.0 → 1.1.0
+- major change: major, 1.0.0 → 2.0.0
+
+Merging to `main` with changes under `mobile/` (Markdown aside) runs `.github/workflows/release-app.yml`, which builds
+the APK and publishes release `v<version>`. It fails at once if that version is already released. Do not set
+`android.versionCode`: the workflow derives it from the version. Android releases come from that workflow, not EAS.
+Nothing runs on pull requests, so run lint and typecheck yourself.
