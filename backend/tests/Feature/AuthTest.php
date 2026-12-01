@@ -132,29 +132,88 @@ class AuthTest extends TestCase
         // Even the right code is refused now, and the message says what to do next.
         $this->postJson('/api/auth/email/verify', ['code' => $code])
             ->assertUnprocessable()
-            ->assertJsonPath('errors.code.0', 'Too many wrong tries with this code. Send a new code and use that one.');
+            ->assertJsonPath('errors.code.0', 'Too many wrong tries. Ask for the code again and use the one from the new email.');
 
-        $this->postJson('/api/auth/email/resend')->assertOk();
-        // The emailed code is hashed, so issue one we can read. A new code starts with fresh tries.
-        $this->postJson('/api/auth/email/verify', ['code' => $user->issueEmailVerificationCode()])->assertOk();
+        // The replacement is a different code with a full set of tries.
+        $this->postJson('/api/auth/email/resend')->assertOk()->assertJsonPath('sent', true);
+        $fresh = $this->sentCodes($user)->last();
+        $this->assertNotSame($code, $fresh);
+        $this->postJson('/api/auth/email/verify', ['code' => $fresh])->assertOk();
     }
 
-    public function test_resending_a_code_is_limited_with_a_wait_time_not_a_bare_error(): void
+    public function test_asking_again_sends_the_same_code_so_a_late_email_still_works(): void
     {
         Notification::fake();
-        Sanctum::actingAs(User::factory()->unverified()->create());
+        $user = User::factory()->unverified()->create();
+        Sanctum::actingAs($user);
 
-        for ($i = 0; $i < 3; $i++) {
-            $this->postJson('/api/auth/email/resend')->assertOk();
+        $this->postJson('/api/auth/email/resend')->assertOk()->assertJsonPath('sent', true);
+        $this->travel(40)->seconds();
+        $this->postJson('/api/auth/email/resend')->assertOk()->assertJsonPath('sent', true);
+        $this->travel(40)->seconds();
+        $this->postJson('/api/auth/email/resend')->assertOk()->assertJsonPath('sent', true);
+
+        $codes = $this->sentCodes($user);
+        $this->assertCount(3, $codes);
+        $this->assertCount(1, $codes->unique(), 'every email must carry the same code');
+
+        // The email that was sent first, arriving last, is as good as any.
+        $this->postJson('/api/auth/email/verify', ['code' => $codes->first()])->assertOk();
+    }
+
+    public function test_tapping_resend_three_times_sends_one_email_and_no_error(): void
+    {
+        Notification::fake();
+        $user = User::factory()->unverified()->create();
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/auth/email/resend')->assertOk()->assertJsonPath('sent', true);
+        $this->postJson('/api/auth/email/resend')->assertOk()->assertJsonPath('sent', false);
+        $this->postJson('/api/auth/email/resend')->assertOk()->assertJsonPath('sent', false);
+
+        $this->assertCount(1, $this->sentCodes($user));
+
+        // After the short gap a real resend goes out again.
+        $this->travel(User::EMAIL_CODE_RESEND_GAP + 1)->seconds();
+        $this->postJson('/api/auth/email/resend')->assertOk()->assertJsonPath('sent', true);
+    }
+
+    public function test_code_emails_are_capped_per_hour_with_a_wait_time(): void
+    {
+        Notification::fake();
+        $user = User::factory()->unverified()->create();
+        Sanctum::actingAs($user);
+
+        for ($i = 0; $i < User::EMAIL_CODE_SENDS_PER_HOUR; $i++) {
+            $this->postJson('/api/auth/email/resend')->assertOk()->assertJsonPath('sent', true);
+            $this->travel(61)->seconds();
         }
 
         $response = $this->postJson('/api/auth/email/resend')->assertStatus(429);
         $this->assertGreaterThan(0, $response->json('retry_after'));
-        $this->assertStringContainsString('You can ask for another in', $response->json('message'));
+        $this->assertStringContainsString('ask again in', $response->json('message'));
+        $this->assertCount(User::EMAIL_CODE_SENDS_PER_HOUR, $this->sentCodes($user));
 
-        // The limit is short: a minute later the next code goes out.
-        $this->travel(61)->seconds();
-        $this->postJson('/api/auth/email/resend')->assertOk();
+        $this->travel(61)->minutes();
+        $this->postJson('/api/auth/email/resend')->assertOk()->assertJsonPath('sent', true);
+    }
+
+    public function test_a_code_stored_the_old_hashed_way_still_verifies(): void
+    {
+        $user = User::factory()->unverified()->create();
+        $user->forceFill([
+            'email_verification_code' => \Illuminate\Support\Facades\Hash::make('424242'),
+            'email_verification_expires_at' => now()->addMinutes(10),
+        ])->save();
+
+        Sanctum::actingAs($user);
+        $this->postJson('/api/auth/email/verify', ['code' => '424242'])->assertOk();
+    }
+
+    /** The codes of every verification email sent to this user, oldest first. */
+    private function sentCodes(User $user): \Illuminate\Support\Collection
+    {
+        return Notification::sent($user, VerifyEmailCode::class)->map(fn (VerifyEmailCode $n) => $n->code)->values();
     }
 
     public function test_plain_throttles_say_how_long_to_wait(): void

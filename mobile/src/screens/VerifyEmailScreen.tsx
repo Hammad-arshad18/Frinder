@@ -93,8 +93,9 @@ export default function VerifyEmailScreen() {
     setResending(true);
     setError(null);
     try {
-      const message = await resendCode();
-      toast.show(message, 'success');
+      // Every email carries the same code, so whichever arrives first can be used.
+      const { message, sent } = await resendCode();
+      toast.show(message, sent ? 'success' : 'info');
       setCode('');
       setCooldown(RESEND_SECONDS);
       openKeyboard();
@@ -185,15 +186,15 @@ export default function VerifyEmailScreen() {
 
       <Button label="Verify" onPress={() => submit()} loading={loading} disabled={code.length !== LENGTH} />
 
-      <Text style={styles.resendHint}>Didn&apos;t get it? Check your spam folder first.</Text>
+      <Text style={styles.resendHint}>It can take a minute to arrive. Check your spam folder too.</Text>
       <Button
-        label={cooldown > 0 ? `Send a new code in ${countdown(cooldown)}` : 'Send a new code'}
+        label={cooldown > 0 ? `Send it again in ${countdown(cooldown)}` : 'Send the code again'}
         icon={cooldown > 0 ? 'time-outline' : 'refresh'}
         variant="secondary"
         onPress={resend}
         loading={resending}
         disabled={cooldown > 0 || loading}
-        accessibilityHint="Emails you a new 6-digit code"
+        accessibilityHint="Emails you the 6-digit code again"
       />
 
       <Pressable onPress={logOut} disabled={signingOut} accessibilityRole="button" style={styles.signOut} hitSlop={8}>

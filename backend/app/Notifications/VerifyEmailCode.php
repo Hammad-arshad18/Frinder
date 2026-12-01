@@ -21,6 +21,7 @@ class VerifyEmailCode extends Notification
             ->greeting("Hi {$notifiable->name},")
             ->line('Use this code to verify your email address:')
             ->line("**{$this->code}**")
-            ->line('The code expires in 30 minutes. If you did not create a Frinder account, you can ignore this email.');
+            ->line('It works for 30 minutes. If you asked for the code more than once, every email has this same code.')
+            ->line('If you did not create a Frinder account, you can ignore this email.');
     }
 }

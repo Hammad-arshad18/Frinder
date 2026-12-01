@@ -32,7 +32,8 @@ type AuthContextValue = {
   setUser: (user: User) => void;
   updateProfile: (payload: ProfilePayload) => Promise<User>;
   verifyEmail: (code: string) => Promise<void>;
-  resendCode: () => Promise<string>;
+  /** `sent` is false when a code email went out seconds ago and no second one was needed. */
+  resendCode: () => Promise<{ message: string; sent: boolean }>;
   deleteAccount: (password: string) => Promise<void>;
   /** Hook for the notifications layer to clean up the device token on sign-out. */
   registerSignOutTask: (task: () => Promise<void>) => void;
@@ -189,8 +190,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resendCode = useCallback(async () => {
-    const { message } = await api<{ message: string }>('/auth/email/resend', { method: 'POST', timeoutMs: EMAIL_TIMEOUT_MS });
-    return message;
+    const { message, sent } = await api<{ message: string; sent?: boolean }>('/auth/email/resend', {
+      method: 'POST',
+      timeoutMs: EMAIL_TIMEOUT_MS,
+    });
+    return { message, sent: sent !== false };
   }, []);
 
   const deleteAccount = useCallback(

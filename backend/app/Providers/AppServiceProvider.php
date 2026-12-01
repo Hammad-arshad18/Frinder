@@ -77,13 +77,11 @@ class AppServiceProvider extends ServiceProvider
             ->by('otp-verify:'.$byUser($request))
             ->response($tooMany('Too many tries. Try again in :wait.')));
 
-        // The app makes people wait 30 seconds between codes; the hourly cap stops inbox flooding.
-        RateLimiter::for('otp-resend', fn (Request $request) => [
-            Limit::perMinute(3)->by('otp-resend-minute:'.$byUser($request))
-                ->response($tooMany('We just sent you a code. You can ask for another in :wait.')),
-            Limit::perHour(12)->by('otp-resend-hour:'.$byUser($request))
-                ->response($tooMany('You have asked for a lot of codes. You can ask for another in :wait.')),
-        ]);
+        // Only a flood guard. The real rules live in AuthController::resendVerification, where a
+        // request too soon after the last email is answered "already sent" instead of an error.
+        RateLimiter::for('otp-resend', fn (Request $request) => Limit::perMinute(30)
+            ->by('otp-resend:'.$byUser($request))
+            ->response($tooMany('Too many requests. Try again in :wait.')));
 
         RateLimiter::for('swipes', fn (Request $request) => Limit::perDay(config('frinder.limits.swipes_per_day'))
             ->by($byUser($request))

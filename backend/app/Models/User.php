@@ -15,7 +15,10 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Laravel\Sanctum\HasApiTokens;
@@ -413,21 +416,65 @@ class User extends Authenticatable implements MustVerifyEmail
     // ---------------------------------------------------------------- email verification
 
     /** Wrong tries a single emailed code survives before it has to be replaced. */
-    public const EMAIL_CODE_TRIES = 5;
+    public const EMAIL_CODE_TRIES = 10;
 
+    public const EMAIL_CODE_MINUTES = 30;
+
+    /** A second request within this many seconds of a send is answered without another email. */
+    public const EMAIL_CODE_RESEND_GAP = 20;
+
+    /** Code emails one account can be sent per hour, so nobody's inbox can be flooded. */
+    public const EMAIL_CODE_SENDS_PER_HOUR = 20;
+
+    /**
+     * The code to email. While a code is still good, asking again returns the SAME code and
+     * extends it: emails can arrive late and out of order, and every one of them has to work.
+     * A new code is only made when there is none, it expired, or it was guessed wrong too often.
+     */
     public function issueEmailVerificationCode(): string
     {
-        $code = (string) random_int(100000, 999999);
+        $code = $this->currentEmailVerificationCode();
+
+        if ($code === null) {
+            $code = (string) random_int(100000, 999999);
+            // A fresh code starts with a full set of tries.
+            RateLimiter::clear($this->emailCodeTriesKey());
+        }
 
         $this->forceFill([
-            'email_verification_code' => Hash::make($code),
-            'email_verification_expires_at' => now()->addMinutes(30),
+            // Encrypted rather than hashed, so the same code can be sent again.
+            'email_verification_code' => Crypt::encryptString($code),
+            'email_verification_expires_at' => now()->addMinutes(self::EMAIL_CODE_MINUTES),
         ])->save();
 
-        // A fresh code starts with a full set of tries.
-        RateLimiter::clear($this->emailCodeTriesKey());
-
         return $code;
+    }
+
+    /** The code that would be accepted right now, if there is one that can be read back. */
+    private function currentEmailVerificationCode(): ?string
+    {
+        if (! $this->email_verification_code
+            || ! $this->email_verification_expires_at
+            || $this->email_verification_expires_at->isPast()
+            || $this->emailCodeIsLocked()) {
+            return null;
+        }
+
+        try {
+            return Crypt::decryptString($this->email_verification_code);
+        } catch (DecryptException) {
+            // A code from before codes were stored encrypted: it can be checked but not re-sent.
+            return null;
+        }
+    }
+
+    private function emailCodeMatches(string $code): bool
+    {
+        try {
+            return hash_equals(Crypt::decryptString($this->email_verification_code), $code);
+        } catch (DecryptException) {
+            return Hash::check($code, $this->email_verification_code);
+        }
     }
 
     /** True once the current code has been guessed wrong too often; only a new code clears it. */
@@ -441,9 +488,46 @@ class User extends Authenticatable implements MustVerifyEmail
         return 'email-code-tries:'.$this->id;
     }
 
+    /**
+     * Take the right to send a code email now. False means one went out a few seconds ago
+     * (a double tap, or a retry while the first is still travelling), so another would only
+     * be a duplicate. Atomic, so three taps at once still send one email.
+     */
+    public function claimEmailCodeSend(): bool
+    {
+        return Cache::add($this->emailCodeGapKey(), true, self::EMAIL_CODE_RESEND_GAP);
+    }
+
+    public function releaseEmailCodeSend(): void
+    {
+        Cache::forget($this->emailCodeGapKey());
+    }
+
+    /** Seconds until another code email may be sent, or 0 when one may go out now. */
+    public function emailCodeSendsAvailableIn(): int
+    {
+        return RateLimiter::tooManyAttempts($this->emailCodeSendsKey(), self::EMAIL_CODE_SENDS_PER_HOUR)
+            ? max(1, RateLimiter::availableIn($this->emailCodeSendsKey()))
+            : 0;
+    }
+
+    private function emailCodeGapKey(): string
+    {
+        return 'email-code-sent:'.$this->id;
+    }
+
+    private function emailCodeSendsKey(): string
+    {
+        return 'email-code-sends:'.$this->id;
+    }
+
     public function sendEmailVerificationNotification(): void
     {
         $this->notify(new VerifyEmailCode($this->issueEmailVerificationCode()));
+
+        // Counted only once the email really went out.
+        Cache::put($this->emailCodeGapKey(), true, self::EMAIL_CODE_RESEND_GAP);
+        RateLimiter::hit($this->emailCodeSendsKey(), 3600);
     }
 
     public function sendPasswordResetNotification($token): void
@@ -461,8 +545,8 @@ class User extends Authenticatable implements MustVerifyEmail
         if (! $this->email_verification_code
             || ! $this->email_verification_expires_at
             || $this->email_verification_expires_at->isPast()
-            || ! Hash::check($code, $this->email_verification_code)) {
-            RateLimiter::hit($this->emailCodeTriesKey(), 30 * 60);
+            || ! $this->emailCodeMatches($code)) {
+            RateLimiter::hit($this->emailCodeTriesKey(), self::EMAIL_CODE_MINUTES * 60);
 
             return false;
         }
