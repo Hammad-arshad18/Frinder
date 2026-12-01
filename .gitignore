@@ -1,0 +1,13 @@
+.DS_Store
+*.log
+.env
+.env.local
+.env.*.local
+
+# Build output and local backups (the APK is hosted on the server, not in git)
+*.apk
+*.aab
+.design-backup/
+
+# Stray local SQLite file in backend/
+/backend/frinder

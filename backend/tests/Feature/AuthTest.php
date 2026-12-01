@@ -1,0 +1,180 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Notifications\ResetPasswordCode;
+use App\Notifications\VerifyEmailCode;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class AuthTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function payload(array $overrides = []): array
+    {
+        return array_merge([
+            'name' => 'Ayesha',
+            'email' => 'Ayesha@Example.com',
+            'password' => 'secret123',
+            'password_confirmation' => 'secret123',
+            'birthdate' => now()->subYears(25)->toDateString(),
+            'gender' => 'female',
+            'interested_in' => 'male',
+            'accept_terms' => true,
+            'confirm_age' => true,
+        ], $overrides);
+    }
+
+    public function test_register_records_consents_and_sends_a_verification_code(): void
+    {
+        Notification::fake();
+
+        $response = $this->postJson('/api/auth/register', $this->payload())
+            ->assertCreated()
+            ->assertJsonPath('must_verify_email', true)
+            ->assertJsonPath('user.email', 'ayesha@example.com')
+            ->assertJsonStructure(['token', 'expires_at', 'user' => ['id', 'preferences']]);
+
+        $user = User::firstWhere('email', 'ayesha@example.com');
+        $this->assertEqualsCanonicalizing(['terms', 'privacy', 'age_18'], $user->consents()->pluck('type')->all());
+        Notification::assertSentTo($user, VerifyEmailCode::class);
+        $this->assertNotNull($response->json('token'));
+    }
+
+    public function test_register_requires_terms_and_age_confirmation(): void
+    {
+        $this->postJson('/api/auth/register', $this->payload(['accept_terms' => false, 'confirm_age' => null]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['accept_terms', 'confirm_age']);
+    }
+
+    public function test_weak_passwords_are_rejected(): void
+    {
+        $this->postJson('/api/auth/register', $this->payload(['password' => 'password', 'password_confirmation' => 'password']))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('password');
+    }
+
+    public function test_unverified_users_cannot_reach_discovery_until_they_enter_the_code(): void
+    {
+        Notification::fake();
+        $user = User::factory()->unverified()->create();
+        Sanctum::actingAs($user);
+
+        $this->getJson('/api/discover')->assertForbidden()->assertJsonPath('code', 'email_unverified');
+
+        $this->postJson('/api/auth/email/verify', ['code' => '000000'])->assertUnprocessable();
+
+        $code = $user->issueEmailVerificationCode();
+        $this->postJson('/api/auth/email/verify', ['code' => $code])
+            ->assertOk()
+            ->assertJsonPath('user.email_verified', true);
+
+        $this->getJson('/api/discover')->assertOk();
+    }
+
+    public function test_the_whole_app_waits_for_email_verification(): void
+    {
+        Notification::fake();
+        $user = User::factory()->unverified()->create();
+        Sanctum::actingAs($user);
+
+        foreach ([
+            ['GET', '/api/profile'],
+            ['PUT', '/api/profile'],
+            ['POST', '/api/profile/photos'],
+            ['POST', '/api/devices'],
+            ['GET', '/api/notifications'],
+            ['GET', '/api/blocks'],
+            ['POST', '/api/reports'],
+            ['GET', '/api/matches'],
+            ['GET', '/api/conversations'],
+        ] as [$method, $uri]) {
+            $this->json($method, $uri)->assertForbidden()->assertJsonPath('code', 'email_unverified');
+        }
+
+        // What the verify screen and sign-out need still works.
+        $this->getJson('/api/auth/me')->assertOk()->assertJsonPath('user.email_verified', false);
+        $this->postJson('/api/auth/email/resend')->assertOk();
+        Notification::assertSentTo($user, VerifyEmailCode::class);
+        $this->deleteJson('/api/devices', ['token' => 'ExponentPushToken[none]'])->assertSuccessful();
+
+        $this->postJson('/api/auth/email/verify', ['code' => $user->issueEmailVerificationCode()])->assertOk();
+        $this->getJson('/api/profile')->assertOk();
+    }
+
+    public function test_expired_verification_codes_are_rejected(): void
+    {
+        $user = User::factory()->unverified()->create();
+        $code = $user->issueEmailVerificationCode();
+        $this->travel(31)->minutes();
+
+        Sanctum::actingAs($user);
+        $this->postJson('/api/auth/email/verify', ['code' => $code])->assertUnprocessable();
+    }
+
+    public function test_login_returns_a_session_and_bans_are_enforced(): void
+    {
+        $user = User::factory()->create(['email' => 'x@example.com']);
+
+        $this->postJson('/api/auth/login', ['email' => 'X@example.com', 'password' => 'password'])
+            ->assertOk()
+            ->assertJsonPath('must_verify_email', false);
+
+        $user->forceFill(['account_status' => User::STATUS_BANNED])->save();
+
+        $this->postJson('/api/auth/login', ['email' => 'x@example.com', 'password' => 'password'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('email');
+    }
+
+    public function test_tokens_expire(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->postJson('/api/auth/login', ['email' => $user->email, 'password' => 'password'])->json('token');
+
+        $this->withToken($token)->getJson('/api/auth/me')->assertOk();
+
+        $this->travel(31)->days();
+        $this->app['auth']->forgetGuards();
+
+        $this->withToken($token)->getJson('/api/auth/me')->assertUnauthorized();
+    }
+
+    public function test_password_reset_is_generic_and_signs_out_every_device(): void
+    {
+        Notification::fake();
+        $user = User::factory()->create();
+        $user->createToken('old-phone');
+
+        $this->postJson('/api/auth/password/forgot', ['email' => 'nobody@example.com'])->assertOk();
+        $this->postJson('/api/auth/password/forgot', ['email' => $user->email])->assertOk();
+
+        $token = null;
+        Notification::assertSentTo($user, ResetPasswordCode::class, function ($n) use (&$token) {
+            $token = $n->token;
+
+            return true;
+        });
+
+        $this->postJson('/api/auth/password/reset', [
+            'email' => $user->email,
+            'token' => $token,
+            'password' => 'newpass123',
+            'password_confirmation' => 'newpass123',
+        ])->assertOk();
+
+        $this->assertSame(0, $user->tokens()->count());
+        $this->postJson('/api/auth/login', ['email' => $user->email, 'password' => 'newpass123'])->assertOk();
+    }
+
+    public function test_api_errors_are_json(): void
+    {
+        $this->getJson('/api/does-not-exist')->assertNotFound()->assertJsonStructure(['message']);
+        $this->get('/api/profile', ['Accept' => 'text/html'])->assertUnauthorized()->assertJsonStructure(['message']);
+    }
+}
