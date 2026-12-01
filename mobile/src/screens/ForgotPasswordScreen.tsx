@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { api } from '../api/client';
+import { api, EMAIL_TIMEOUT_MS } from '../api/client';
 import { Header } from '../components/Header';
 import { Screen } from '../components/Screen';
 import { Banner, Button, EmptyState, TextField } from '../components/ui';
@@ -16,10 +16,15 @@ export default function ForgotPasswordScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const submit = async () => {
+    if (loading || !/\S+@\S+\.\S+/.test(email.trim())) return;
     setLoading(true);
     setError(null);
     try {
-      await api('/auth/password/forgot', { method: 'POST', body: { email: email.trim().toLowerCase() } });
+      await api('/auth/password/forgot', {
+        method: 'POST',
+        body: { email: email.trim().toLowerCase() },
+        timeoutMs: EMAIL_TIMEOUT_MS,
+      });
       setSent(true);
     } catch (e) {
       setError(errorMessage(e));

@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password as PasswordRule;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class AuthController extends Controller
 {
@@ -52,7 +53,16 @@ class AuthController extends Controller
         });
 
         $user->forceFill(['last_login_at' => now()])->save();
-        $user->sendEmailVerificationNotification();
+
+        // The account exists now. If the mail server hiccups, still sign them in: the verify
+        // screen can send the code again, whereas an error here would leave an email that is
+        // "already taken" on the next try.
+        try {
+            $user->sendEmailVerificationNotification();
+        } catch (Throwable $e) {
+            report($e);
+        }
+
         $user->load('photos');
 
         return response()->json($this->session($user, $data['device_name'] ?? null), 201);
@@ -126,7 +136,9 @@ class AuthController extends Controller
 
         if (! $user->verifyEmailCode($data['code'])) {
             throw ValidationException::withMessages([
-                'code' => ['That code is wrong or has expired. Request a new one.'],
+                'code' => [$user->emailCodeIsLocked()
+                    ? 'Too many wrong tries with this code. Send a new code and use that one.'
+                    : 'That code is wrong or has expired. Check it, or send a new code.'],
             ]);
         }
 
@@ -137,11 +149,21 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
-        if (! $user->hasVerifiedEmail()) {
-            $user->sendEmailVerificationNotification();
+        if ($user->hasVerifiedEmail()) {
+            return response()->json(['message' => 'Your email is already verified.']);
         }
 
-        return response()->json(['message' => 'If your email still needs verifying, a new code is on its way.']);
+        try {
+            $user->sendEmailVerificationNotification();
+        } catch (Throwable $e) {
+            report($e);
+
+            return response()->json([
+                'message' => 'We couldn\'t send the email just now. Please try again in a moment.',
+            ], 503);
+        }
+
+        return response()->json(['message' => 'A new code is on its way to '.$user->email.'.']);
     }
 
     // ------------------------------------------------------------ password reset
@@ -150,7 +172,13 @@ class AuthController extends Controller
     {
         $data = $request->validate(['email' => ['required', 'email']]);
 
-        Password::sendResetLink(['email' => strtolower($data['email'])]);
+        try {
+            Password::sendResetLink(['email' => strtolower($data['email'])]);
+        } catch (Throwable $e) {
+            // A mail failure only happens for real accounts, so answering differently would
+            // reveal which emails are registered.
+            report($e);
+        }
 
         // Same answer whether or not the account exists, so emails can't be enumerated.
         return response()->json([

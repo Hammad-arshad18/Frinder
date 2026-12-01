@@ -67,6 +67,8 @@ export default function EditProfileScreen() {
   const [error, setError] = useState<unknown>(null);
   const [uploading, setUploading] = useState(false);
   const [photoMenu, setPhotoMenu] = useState<PhotoItem | null>(null);
+  /** The photo being reordered or deleted; it shows a spinner and nothing else can be started. */
+  const [photoBusy, setPhotoBusy] = useState<number | null>(null);
   const [promptPicker, setPromptPicker] = useState<number | null>(null);
   const [guidelinesSeen, setGuidelinesSeen] = useState(false);
 
@@ -183,12 +185,16 @@ export default function EditProfileScreen() {
 
   const makePrimary = async (photo: PhotoItem) => {
     setPhotoMenu(null);
+    if (photoBusy !== null) return;
     const ids = [photo.id, ...photos.filter((p) => p.id !== photo.id).map((p) => p.id)];
+    setPhotoBusy(photo.id);
     try {
       setUser(await endpoints.reorderPhotos(ids));
       haptic.success();
     } catch (e) {
       toast.show(errorMessage(e), 'error');
+    } finally {
+      setPhotoBusy(null);
     }
   };
 
@@ -200,10 +206,14 @@ export default function EditProfileScreen() {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
+          if (photoBusy !== null) return;
+          setPhotoBusy(photo.id);
           try {
             setUser(await endpoints.deletePhoto(photo.id));
           } catch (e) {
             toast.show(errorMessage(e), 'error');
+          } finally {
+            setPhotoBusy(null);
           }
         },
       },
@@ -241,6 +251,7 @@ export default function EditProfileScreen() {
                 key={photo.id}
                 style={[styles.slot, i === 0 && styles.slotMain]}
                 onPress={() => setPhotoMenu(photo)}
+                disabled={photoBusy !== null}
                 accessibilityRole="button"
                 accessibilityLabel={`Photo ${i + 1}${i === 0 ? ', main photo' : ''}${photo.status === 'pending' ? ', in review' : ''}. Tap for options`}
               >
@@ -259,6 +270,11 @@ export default function EditProfileScreen() {
                   <View style={[styles.status, photo.status === 'rejected' && styles.statusRejected]}>
                     <Ionicons name={photo.status === 'pending' ? 'hourglass-outline' : 'close-circle'} size={12} color={theme.colors.white} />
                     <Text style={styles.statusText}>{photo.status === 'pending' ? 'In review' : 'Rejected'}</Text>
+                  </View>
+                ) : null}
+                {photoBusy === photo.id ? (
+                  <View style={[StyleSheet.absoluteFill, styles.slotBusy]}>
+                    <ActivityIndicator color={theme.colors.white} />
                   </View>
                 ) : null}
               </Pressable>
@@ -424,6 +440,7 @@ const styles = StyleSheet.create({
   },
   slotMain: {},
   slotEmpty: { alignItems: 'center', justifyContent: 'center' },
+  slotBusy: { alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.overlay },
   addIcon: {
     width: 38,
     height: 38,

@@ -170,7 +170,15 @@ export default function SecurityScreen() {
       <SectionTitle>Where you&apos;re signed in</SectionTitle>
       <Card style={styles.card}>
         {sessionsError ? (
-          <ListRow icon="cloud-offline-outline" label={sessionsError} value="Retry" onPress={loadSessions} last />
+          <ListRow icon="cloud-offline-outline" label={sessionsError}
+            value="Retry"
+            onPress={() => {
+              // Back to the loading row while it tries again.
+              setSessionsError(null);
+              loadSessions();
+            }}
+            last
+          />
         ) : !sessions ? (
           <ListRow icon="phone-portrait-outline" label="Loading devices…" last />
         ) : (

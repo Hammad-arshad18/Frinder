@@ -17,6 +17,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable implements MustVerifyEmail
@@ -411,6 +412,9 @@ class User extends Authenticatable implements MustVerifyEmail
 
     // ---------------------------------------------------------------- email verification
 
+    /** Wrong tries a single emailed code survives before it has to be replaced. */
+    public const EMAIL_CODE_TRIES = 5;
+
     public function issueEmailVerificationCode(): string
     {
         $code = (string) random_int(100000, 999999);
@@ -420,7 +424,21 @@ class User extends Authenticatable implements MustVerifyEmail
             'email_verification_expires_at' => now()->addMinutes(30),
         ])->save();
 
+        // A fresh code starts with a full set of tries.
+        RateLimiter::clear($this->emailCodeTriesKey());
+
         return $code;
+    }
+
+    /** True once the current code has been guessed wrong too often; only a new code clears it. */
+    public function emailCodeIsLocked(): bool
+    {
+        return RateLimiter::tooManyAttempts($this->emailCodeTriesKey(), self::EMAIL_CODE_TRIES);
+    }
+
+    private function emailCodeTriesKey(): string
+    {
+        return 'email-code-tries:'.$this->id;
     }
 
     public function sendEmailVerificationNotification(): void
@@ -435,10 +453,17 @@ class User extends Authenticatable implements MustVerifyEmail
 
     public function verifyEmailCode(string $code): bool
     {
+        // Six digits can be guessed by brute force, so a code is only good for a few tries.
+        if ($this->emailCodeIsLocked()) {
+            return false;
+        }
+
         if (! $this->email_verification_code
             || ! $this->email_verification_expires_at
             || $this->email_verification_expires_at->isPast()
             || ! Hash::check($code, $this->email_verification_code)) {
+            RateLimiter::hit($this->emailCodeTriesKey(), 30 * 60);
+
             return false;
         }
 
@@ -447,6 +472,8 @@ class User extends Authenticatable implements MustVerifyEmail
             'email_verification_code' => null,
             'email_verification_expires_at' => null,
         ])->save();
+
+        RateLimiter::clear($this->emailCodeTriesKey());
 
         return true;
     }

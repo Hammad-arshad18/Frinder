@@ -36,14 +36,14 @@ Route::get('legal/{doc}', [LegalController::class, 'show'])->whereIn('doc', ['te
 Route::prefix('auth')->group(function () {
     Route::post('register', [AuthController::class, 'register'])->middleware('throttle:register');
     Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
-    Route::post('password/forgot', [AuthController::class, 'forgotPassword'])->middleware('throttle:password');
-    Route::post('password/reset', [AuthController::class, 'resetPassword'])->middleware('throttle:password');
+    Route::post('password/forgot', [AuthController::class, 'forgotPassword'])->middleware('throttle:password-forgot');
+    Route::post('password/reset', [AuthController::class, 'resetPassword'])->middleware('throttle:password-reset');
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('me', [AuthController::class, 'me']);
         Route::post('logout', [AuthController::class, 'logout']);
-        Route::post('email/verify', [AuthController::class, 'verifyEmail'])->middleware('throttle:6,1');
-        Route::post('email/resend', [AuthController::class, 'resendVerification'])->middleware('throttle:3,10');
+        Route::post('email/verify', [AuthController::class, 'verifyEmail'])->middleware('throttle:otp-verify');
+        Route::post('email/resend', [AuthController::class, 'resendVerification'])->middleware('throttle:otp-resend');
 
         // A stolen token must not be enough to guess the password: 5 tries per 10 minutes.
         Route::put('password', [SecurityController::class, 'changePassword'])->middleware('throttle:5,10');

@@ -117,6 +117,88 @@ class AuthTest extends TestCase
         $this->postJson('/api/auth/email/verify', ['code' => $code])->assertUnprocessable();
     }
 
+    public function test_a_code_dies_after_too_many_wrong_tries_and_a_new_code_works(): void
+    {
+        Notification::fake();
+        $user = User::factory()->unverified()->create();
+        $code = $user->issueEmailVerificationCode();
+        $wrong = $code === '000000' ? '111111' : '000000';
+        Sanctum::actingAs($user);
+
+        for ($i = 0; $i < User::EMAIL_CODE_TRIES; $i++) {
+            $this->postJson('/api/auth/email/verify', ['code' => $wrong])->assertUnprocessable();
+        }
+
+        // Even the right code is refused now, and the message says what to do next.
+        $this->postJson('/api/auth/email/verify', ['code' => $code])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.code.0', 'Too many wrong tries with this code. Send a new code and use that one.');
+
+        $this->postJson('/api/auth/email/resend')->assertOk();
+        // The emailed code is hashed, so issue one we can read. A new code starts with fresh tries.
+        $this->postJson('/api/auth/email/verify', ['code' => $user->issueEmailVerificationCode()])->assertOk();
+    }
+
+    public function test_resending_a_code_is_limited_with_a_wait_time_not_a_bare_error(): void
+    {
+        Notification::fake();
+        Sanctum::actingAs(User::factory()->unverified()->create());
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->postJson('/api/auth/email/resend')->assertOk();
+        }
+
+        $response = $this->postJson('/api/auth/email/resend')->assertStatus(429);
+        $this->assertGreaterThan(0, $response->json('retry_after'));
+        $this->assertStringContainsString('You can ask for another in', $response->json('message'));
+
+        // The limit is short: a minute later the next code goes out.
+        $this->travel(61)->seconds();
+        $this->postJson('/api/auth/email/resend')->assertOk();
+    }
+
+    public function test_plain_throttles_say_how_long_to_wait(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->putJson('/api/auth/password', [])->assertUnprocessable();
+        }
+
+        $response = $this->putJson('/api/auth/password', [])->assertStatus(429);
+        $this->assertGreaterThan(0, $response->json('retry_after'));
+        $this->assertStringContainsString('Try again in', $response->json('message'));
+    }
+
+    public function test_asking_for_a_reset_email_does_not_use_up_the_tries_for_setting_the_password(): void
+    {
+        Notification::fake();
+        User::factory()->create(['email' => 'x@example.com']);
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->postJson('/api/auth/password/forgot', ['email' => 'x@example.com'])->assertOk();
+        }
+        $this->postJson('/api/auth/password/forgot', ['email' => 'x@example.com'])
+            ->assertStatus(429)
+            ->assertJsonStructure(['message', 'retry_after']);
+
+        $this->postJson('/api/auth/password/reset', [
+            'email' => 'x@example.com', 'token' => 'not-the-token', 'password' => 'newsecret123', 'password_confirmation' => 'newsecret123',
+        ])->assertUnprocessable();
+    }
+
+    public function test_register_still_signs_in_when_the_code_email_fails_to_send(): void
+    {
+        Notification::shouldReceive('send')->andThrow(new \RuntimeException('SMTP down'));
+
+        $this->postJson('/api/auth/register', $this->payload())
+            ->assertCreated()
+            ->assertJsonPath('must_verify_email', true);
+
+        $this->assertDatabaseHas('users', ['email' => 'ayesha@example.com']);
+    }
+
     public function test_login_returns_a_session_and_bans_are_enforced(): void
     {
         $user = User::factory()->create(['email' => 'x@example.com']);

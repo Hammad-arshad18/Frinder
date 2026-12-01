@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { endpoints } from '../api/endpoints';
@@ -36,6 +36,9 @@ export default function DiscoverScreen() {
   const [quota, setQuota] = useState<Quota | null>(null);
   const [match, setMatch] = useState<Match | null>(null);
   const [canRewind, setCanRewind] = useState(false);
+  const [rewinding, setRewinding] = useState(false);
+  /** Loading the next page failed; shown instead of "all caught up" once the deck is empty. */
+  const [moreError, setMoreError] = useState<string | null>(null);
   const [safetyTarget, setSafetyTarget] = useState<User | null>(null);
   const fetching = useRef(false);
   const cursorRef = useRef<string | null>(null);
@@ -62,9 +65,12 @@ export default function DiscoverScreen() {
         setCursor(page.next_cursor);
         setExhausted(!page.next_cursor);
         setError(null);
+        setMoreError(null);
       })
       .catch((e) => {
-        if (mode === 'reset' && gen === generation.current) setError(errorMessage(e));
+        if (gen !== generation.current) return;
+        if (mode === 'reset') setError(errorMessage(e));
+        else setMoreError(errorMessage(e));
       })
       .finally(() => {
         fetching.current = false;
@@ -75,6 +81,7 @@ export default function DiscoverScreen() {
   const reload = useCallback(() => {
     setLoading(true);
     setError(null);
+    setMoreError(null);
     fetchDeck('reset');
   }, [fetchDeck]);
 
@@ -132,6 +139,8 @@ export default function DiscoverScreen() {
   );
 
   const rewind = async () => {
+    if (rewinding) return;
+    setRewinding(true);
     try {
       const result = await endpoints.rewind();
       setQuota(result.quota);
@@ -143,6 +152,8 @@ export default function DiscoverScreen() {
     } catch (e) {
       haptic.warning();
       toast.show(errorMessage(e), 'error');
+    } finally {
+      setRewinding(false);
     }
   };
 
@@ -200,10 +211,10 @@ export default function DiscoverScreen() {
       </View>
 
       {needsLocation && cards.length > 0 ? (
-        <Pressable style={styles.locationBar} onPress={enableLocation} accessibilityRole="button">
+        <Pressable style={styles.locationBar} onPress={enableLocation} disabled={location.busy} accessibilityRole="button" accessibilityState={{ busy: location.busy }}>
           <Ionicons name="navigate" size={16} color={theme.colors.ink} />
-          <Text style={styles.locationText}>Turn on location to see who&apos;s nearby</Text>
-          <Ionicons name="chevron-forward" size={16} color={theme.colors.ink} />
+          <Text style={styles.locationText}>{location.busy ? 'Finding where you are…' : "Turn on location to see who's nearby"}</Text>
+          {location.busy ? <ActivityIndicator size="small" color={theme.colors.ink} /> : <Ionicons name="chevron-forward" size={16} color={theme.colors.ink} />}
         </Pressable>
       ) : null}
 
@@ -212,6 +223,8 @@ export default function DiscoverScreen() {
           <DeckSkeleton />
         ) : error ? (
           <ErrorState message={error} onRetry={reload} />
+        ) : !current && moreError ? (
+          <ErrorState message={moreError} onRetry={reload} />
         ) : current ? (
           <SwipeDeck
             ref={deckRef}
@@ -262,7 +275,7 @@ export default function DiscoverScreen() {
           iconColor={theme.colors.rewind}
           size={52}
           label={`Rewind last swipe, ${rewindLeft} left today`}
-          disabled={!canRewind || rewindLeft === 0}
+          disabled={!canRewind || rewindLeft === 0 || rewinding}
           onPress={rewind}
         />
         <ActionButton

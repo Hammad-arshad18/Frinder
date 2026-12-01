@@ -13,6 +13,7 @@ export default function BlockedUsersScreen() {
   const toast = useToast();
   const [items, setItems] = useState<BlockedUser[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [unblocking, setUnblocking] = useState<number | null>(null);
 
   const fetchBlocks = useCallback(() => {
     endpoints
@@ -34,12 +35,16 @@ export default function BlockedUsersScreen() {
   };
 
   const unblock = async (item: BlockedUser) => {
+    if (unblocking !== null) return;
+    setUnblocking(item.user_id);
     try {
       await endpoints.unblock(item.user_id);
       setItems((prev) => prev?.filter((b) => b.user_id !== item.user_id) ?? null);
       toast.show(`${item.name} is unblocked. They may appear in Discover again.`, 'success');
     } catch (e) {
       toast.show(errorMessage(e), 'error');
+    } finally {
+      setUnblocking(null);
     }
   };
 
@@ -64,7 +69,14 @@ export default function BlockedUsersScreen() {
                 <Text style={styles.name}>{item.name}</Text>
                 <Text style={styles.meta}>Blocked {new Date(item.blocked_at).toLocaleDateString()}</Text>
               </View>
-              <Button label="Unblock" variant="secondary" size="sm" onPress={() => unblock(item)} />
+              <Button
+                label="Unblock"
+                variant="secondary"
+                size="sm"
+                loading={unblocking === item.user_id}
+                disabled={unblocking !== null}
+                onPress={() => unblock(item)}
+              />
             </View>
           )}
         />

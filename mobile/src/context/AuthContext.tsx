@@ -1,6 +1,6 @@
 import * as Device from 'expo-device';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError, setAuthToken, setSessionHandlers } from '../api/client';
+import { api, ApiError, EMAIL_TIMEOUT_MS, setAuthToken, setSessionHandlers } from '../api/client';
 import { endpoints } from '../api/endpoints';
 import type { AuthResponse, ProfilePayload, RegisterPayload, User } from '../api/types';
 import { secureStorage } from '../lib/storage';
@@ -154,6 +154,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const session = await api<AuthResponse>('/auth/register', {
         method: 'POST',
         body: { ...payload, device_name: DEVICE_NAME },
+        // The server emails the code before it answers.
+        timeoutMs: EMAIL_TIMEOUT_MS,
       });
       await persistSession(session);
     },
@@ -187,7 +189,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resendCode = useCallback(async () => {
-    const { message } = await api<{ message: string }>('/auth/email/resend', { method: 'POST' });
+    const { message } = await api<{ message: string }>('/auth/email/resend', { method: 'POST', timeoutMs: EMAIL_TIMEOUT_MS });
     return message;
   }, []);
 

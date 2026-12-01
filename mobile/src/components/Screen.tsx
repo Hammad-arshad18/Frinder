@@ -1,9 +1,14 @@
 import React from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 import { theme } from '../theme';
 
-/** Safe-area screen with optional keyboard-aware scrolling body. */
+/**
+ * Safe-area screen with optional keyboard-aware scrolling body.
+ *
+ * The keyboard padding is needed on Android as much as on iOS: the app draws edge-to-edge,
+ * so the window is no longer resized for the keyboard and anything without it stays underneath.
+ */
 export function Screen({
   children,
   scroll,
@@ -21,7 +26,7 @@ export function Screen({
 }) {
   return (
     <SafeAreaView style={styles.safe} edges={edges}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
         {header}
         {scroll ? (
           <ScrollView

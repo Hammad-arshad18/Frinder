@@ -42,7 +42,14 @@ export default function NotificationsScreen() {
   return (
     <Screen header={<Header title="Notifications" />} edges={['top']}>
       {error ? (
-        <ErrorState message={error} onRetry={load} />
+        <ErrorState
+          message={error}
+          onRetry={() => {
+            // Back to the spinner while it tries again.
+            setError(null);
+            load();
+          }}
+        />
       ) : !items ? (
         <Loading />
       ) : (
