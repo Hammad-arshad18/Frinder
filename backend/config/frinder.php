@@ -87,6 +87,6 @@ return [
     // Bump a version to require users to re-accept on next login.
     'legal' => [
         'terms_version' => '2026-12-01',
-        'privacy_version' => '2026-12-05',
+        'privacy_version' => '2026-12-01.2',
     ],
 ];
